@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PoliMarket Bot</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <!-- Chart.js for price charts -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <!-- ===== SIDEBAR ===== -->
+  <aside id="sidebar">
+    <div class="logo">
+      <span class="logo-icon">📊</span>
+      <span class="logo-text">PoliMarket</span>
+    </div>
+    <nav>
+      <a href="#" class="nav-link active" data-section="markets">Markets</a>
+      <a href="#" class="nav-link" data-section="opportunities">Oportunidades</a>
+      <a href="#" class="nav-link" data-section="paper-trading">Paper Trading</a>
+    </nav>
+    <div class="sidebar-footer">
+      <div id="status-dot" class="dot dot-ok"></div>
+      <span id="status-text">Conectado</span>
+    </div>
+  </aside>
+
+  <!-- ===== MAIN ===== -->
+  <main id="main">
+
+    <!-- ---- MARKETS SECTION ---- -->
+    <section id="section-markets" class="section active">
+      <div class="section-header">
+        <h1>Mercados Activos</h1>
+        <div class="header-actions">
+          <input id="market-search" type="search" placeholder="Filtrar mercados…" />
+          <button id="btn-sync" class="btn btn-primary">Sincronizar</button>
+        </div>
+      </div>
+
+      <div class="stats-row" id="market-stats">
+        <div class="stat-card"><div class="stat-val" id="stat-total">—</div><div class="stat-label">Total mercados</div></div>
+        <div class="stat-card"><div class="stat-val" id="stat-volume">—</div><div class="stat-label">Volumen top 50</div></div>
+        <div class="stat-card"><div class="stat-val" id="stat-liquidity">—</div><div class="stat-label">Liquidez media</div></div>
+      </div>
+
+      <div class="table-wrapper">
+        <table id="markets-table">
+          <thead>
+            <tr>
+              <th>Pregunta</th>
+              <th>Categoría</th>
+              <th class="num">YES</th>
+              <th class="num">NO</th>
+              <th class="num">Volumen</th>
+              <th class="num">Liquidez</th>
+              <th>Vence</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="markets-tbody"></tbody>
+        </table>
+      </div>
+      <div class="pagination" id="markets-pagination"></div>
+
+      <!-- Market detail panel -->
+      <div id="market-panel" class="side-panel hidden">
+        <button id="panel-close" class="btn-icon">✕</button>
+        <h2 id="panel-question"></h2>
+        <div class="panel-prices">
+          <span class="price-badge yes" id="panel-price-yes">YES —</span>
+          <span class="price-badge no"  id="panel-price-no">NO —</span>
+        </div>
+        <canvas id="price-chart" height="200"></canvas>
+        <div class="panel-actions">
+          <button id="panel-trade-yes" class="btn btn-yes" data-side="YES">Apostar YES</button>
+          <button id="panel-trade-no"  class="btn btn-no"  data-side="NO">Apostar NO</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---- OPPORTUNITIES SECTION ---- -->
+    <section id="section-opportunities" class="section">
+      <div class="section-header">
+        <h1>Oportunidades Detectadas</h1>
+        <div class="header-actions">
+          <select id="opp-hours">
+            <option value="6">Últimas 6h</option>
+            <option value="24" selected>Últimas 24h</option>
+            <option value="72">Últimas 72h</option>
+          </select>
+          <label class="filter-toggle">
+            <input type="checkbox" id="opp-filter-positive" />
+            <span>Solo sentimiento positivo</span>
+          </label>
+          <button id="btn-run-analysis" class="btn btn-primary">Analizar ahora</button>
+        </div>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-card"><div class="stat-val" id="opp-count">—</div><div class="stat-label">Total oportunidades</div></div>
+        <div class="stat-card"><div class="stat-val" id="opp-avg-edge">—</div><div class="stat-label">Edge medio</div></div>
+        <div class="stat-card"><div class="stat-val" id="opp-avg-conf">—</div><div class="stat-label">Confianza media</div></div>
+      </div>
+
+      <div class="table-wrapper">
+        <table id="opp-table">
+          <thead>
+            <tr>
+              <th>Mercado</th>
+              <th>Tipo</th>
+              <th>Lado</th>
+              <th class="num">Precio</th>
+              <th class="num">Precio Justo</th>
+              <th class="num">Edge</th>
+              <th class="num">Confianza</th>
+              <th>Calidad</th>
+              <th>Detectado</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="opp-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ---- PAPER TRADING SECTION ---- -->
+    <section id="section-paper-trading" class="section">
+      <div class="section-header">
+        <h1>Paper Trading</h1>
+        <button id="btn-reset-portfolio" class="btn btn-danger">Reset Portfolio</button>
+      </div>
+
+      <!-- Financial summary -->
+      <div class="stats-row" id="pt-stats">
+        <div class="stat-card"><div class="stat-val" id="pt-initial">—</div><div class="stat-label">Capital inicial</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-balance">—</div><div class="stat-label">Disponible</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-invested">—</div><div class="stat-label">Invertido</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-positions-val">—</div><div class="stat-label">Valor posiciones</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-pnl-realized">—</div><div class="stat-label">PnL realizado</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-pnl-unrealized">—</div><div class="stat-label">PnL no realizado</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-roi">—</div><div class="stat-label">ROI total</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-winrate">—</div><div class="stat-label">Win rate</div></div>
+        <div class="stat-card"><div class="stat-val" id="pt-trades">—</div><div class="stat-label">Trades totales</div></div>
+      </div>
+
+      <!-- Open positions -->
+      <div id="pt-positions-section">
+        <h3 class="subsection-title">Posiciones Abiertas</h3>
+        <div class="table-wrapper">
+          <table id="positions-table">
+            <thead>
+              <tr>
+                <th>Mercado</th>
+                <th>Lado</th>
+                <th class="num">Shares</th>
+                <th class="num">Entrada</th>
+                <th class="num">Actual</th>
+                <th class="num">Coste</th>
+                <th class="num">Valor</th>
+                <th class="num">PnL</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="positions-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- New trade form -->
+      <div class="card" id="trade-form-card">
+        <h3>Nuevo Trade</h3>
+        <form id="trade-form">
+          <div class="form-row">
+            <label>Mercado</label>
+            <select id="tf-market-id" required>
+              <option value="">Cargando mercados…</option>
+            </select>
+          </div>
+          <div class="form-row" id="tf-price-row" style="display:none">
+            <label>Precio actual</label>
+            <span id="tf-price-display" class="price-info"></span>
+          </div>
+          <div class="form-row">
+            <label>Lado</label>
+            <select id="tf-side">
+              <option value="YES">YES</option>
+              <option value="NO">NO</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Acción</label>
+            <select id="tf-action">
+              <option value="BUY">BUY</option>
+              <option value="SELL">SELL</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Cantidad a invertir ($)</label>
+            <input id="tf-amount" type="number" min="0.01" step="1" placeholder="ej: 50" />
+          </div>
+          <div id="tf-calc-info" class="calc-info" style="display:none">
+            <span id="tf-calc-shares"></span>
+            <span id="tf-calc-gain" class="calc-gain"></span>
+          </div>
+          <div class="form-row">
+            <label>Shares</label>
+            <input id="tf-shares" type="number" min="0.01" step="0.01" value="10" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Ejecutar Trade</button>
+          <span id="trade-msg" class="form-msg"></span>
+        </form>
+      </div>
+
+      <!-- Trades table -->
+      <div class="table-wrapper">
+        <table id="trades-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Mercado</th>
+              <th>Lado</th>
+              <th>Acción</th>
+              <th class="num">Shares</th>
+              <th class="num">Precio</th>
+              <th class="num">Coste</th>
+              <th>Ejecutado</th>
+              <th>PnL</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="trades-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Trade modal -->
+  <div id="trade-modal" class="modal hidden">
+    <div class="modal-box">
+      <h3 id="modal-title">Colocar apuesta</h3>
+      <p id="modal-market-q" class="modal-sub"></p>
+      <div class="form-row">
+        <label>Shares a comprar</label>
+        <input id="modal-shares" type="number" min="0.01" step="0.01" value="10" />
+      </div>
+      <div class="modal-actions">
+        <button id="modal-confirm" class="btn btn-primary">Confirmar</button>
+        <button id="modal-cancel"  class="btn btn-secondary">Cancelar</button>
+      </div>
+      <span id="modal-msg" class="form-msg"></span>
+    </div>
+  </div>
+
+  <!-- News modal -->
+  <div id="news-modal" class="modal hidden">
+    <div class="modal-box modal-box-wide">
+      <button id="news-modal-close" class="btn-icon modal-close-abs">✕</button>
+      <h3 id="news-modal-title">Noticias relacionadas</h3>
+      <p id="news-modal-market" class="modal-sub"></p>
+      <div id="news-modal-body" class="news-list"></div>
+    </div>
+  </div>
+
+  <!-- Settle modal -->
+  <div id="settle-modal" class="modal hidden">
+    <div class="modal-box">
+      <h3>Liquidar Trade</h3>
+      <p>Introduce el precio de resolución (0 = NO gana, 1 = YES gana)</p>
+      <div class="form-row">
+        <label>Precio de liquidación</label>
+        <input id="settle-price" type="number" min="0" max="1" step="0.01" value="1" />
+      </div>
+      <div class="modal-actions">
+        <button id="settle-confirm" class="btn btn-primary">Liquidar</button>
+        <button id="settle-cancel"  class="btn btn-secondary">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
