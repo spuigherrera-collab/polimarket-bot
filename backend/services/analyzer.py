@@ -147,6 +147,45 @@ class Analyzer:
             return "Media"
         return "Baja"
 
+    def _compute_reliability_score(
+        self,
+        price_source: Optional[str],
+        volume: float,
+        news_count: int,
+        days_left: Optional[int],
+    ) -> int:
+        """
+        0–100 score indicating how trustworthy the opportunity data is.
+        Weights: price source 40%, volume 30%, news coverage 15%, time to expiry 15%.
+        """
+        src = (price_source or "Gamma").upper()
+        src_score = 100 if src == "CLOB" else 70
+
+        if volume >= 100_000:
+            vol_score = 100
+        elif volume >= 10_000:
+            vol_score = 70
+        elif volume >= 1_000:
+            vol_score = 40
+        else:
+            vol_score = 20
+
+        if news_count >= 10:
+            news_score = 100
+        elif news_count >= 5:
+            news_score = 70
+        else:
+            news_score = 40
+
+        if days_left is None or days_left >= 30:
+            day_score = 100
+        elif days_left >= 7:
+            day_score = 70
+        else:
+            day_score = 40
+
+        return round(0.40 * src_score + 0.30 * vol_score + 0.15 * news_score + 0.15 * day_score)
+
     def _check_sum_mispricing(self, market: Market) -> Optional[Opportunity]:
         """Flag when YES + NO don't sum to 1.0 — the spread is free edge."""
         yes = market.price_yes
@@ -342,6 +381,8 @@ class Analyzer:
                     Opportunity.confidence,
                     Opportunity.side,
                     Market.question,
+                    Market.end_date,
+                    Market.category,
                 )
                 .join(Market, Opportunity.market_id == Market.id)
                 .where(
@@ -354,10 +395,12 @@ class Analyzer:
 
         logger.info("Enriquecimiento de sentimiento: %d oportunidad(es) pendiente(s).", len(rows))
         enriched = 0
-        for opp_id, market_id, price_conf, side, question in rows:
+        for opp_id, market_id, price_conf, side, question, end_date, category in rows:
             try:
                 logger.info("Sentimiento — procesando opp #%d: '%s'", opp_id, question[:70])
-                sentiment = await self._fetch_and_analyze(market_id, question, side)
+                sentiment = await self._fetch_and_analyze(
+                    market_id, question, side, end_date=end_date, category=category
+                )
 
                 adj_conf = self._sentiment().compute_adjusted_confidence(
                     price_conf, sentiment["score"]
@@ -380,7 +423,12 @@ class Analyzer:
         return enriched
 
     async def _fetch_and_analyze(
-        self, market_id: str, question: str, side: str
+        self,
+        market_id: str,
+        question: str,
+        side: str,
+        end_date: Optional[datetime] = None,
+        category: Optional[str] = None,
     ) -> Dict:
         """
         Fetch news for *market_id* (or reuse cached articles within the cache
@@ -415,6 +463,7 @@ class Analyzer:
             question,
             days_back=7,
             max_results=settings.NEWS_MAX_PER_MARKET,
+            category=category or "",
         )
 
         if not raw_articles:
@@ -428,7 +477,7 @@ class Analyzer:
 
         articles_for_agg: List[Dict] = []
         for item in raw_articles:
-            analysis = await self._sentiment().analyze_article(question, item["title"])
+            analysis = await self._sentiment().analyze_article(question, item["title"], end_date=end_date)
             logger.info(
                 "  → '%s' | %s (conf %d%%) — %s",
                 item["title"][:60],
@@ -503,6 +552,7 @@ class Analyzer:
                 Market.active == True,
                 Market.closed == False,
                 Market.liquidity >= 1000.0,
+                Market.volume > 0,   # exclude truly dead/untraded markets
                 or_(Market.end_date == None, Market.end_date > now),
             )
         )
@@ -537,8 +587,13 @@ class Analyzer:
 
         async with AsyncSessionLocal() as db:
             result = await db.execute(
-                select(Opportunity, Market.question, Market.liquidity, Market.end_date,
-                       Market.price_yes, Market.price_no)
+                select(
+                    Opportunity,
+                    Market.question, Market.liquidity, Market.end_date,
+                    Market.price_yes, Market.price_no,
+                    Market.volume, Market.bid, Market.ask, Market.price_source,
+                    Market.category,
+                )
                 .join(Market, Opportunity.market_id == Market.id)
                 .where(
                     Opportunity.detected_at >= since,
@@ -559,7 +614,8 @@ class Analyzer:
             rows = result.all()
 
         items = []
-        for opp, question, liquidity, end_date, price_yes, price_no in rows:
+        for opp, question, liquidity, end_date, price_yes, price_no, \
+                volume, bid, ask, price_source, category in rows:
             # Exclude esports / daily noise markets
             q_lower = (question or "").lower()
             if any(kw in q_lower for kw in self._NOISE_KEYWORDS):
@@ -576,6 +632,25 @@ class Analyzer:
                 delta = end_date - now
                 days_left = max(0, delta.days)
 
+            # Determine effective price source
+            # Snapshot-based strategies use CLOB prices; others use Gamma metadata
+            _snapshot_types = ("mispricing", "momentum", "mean_reversion")
+            effective_source = (
+                price_source
+                or ("CLOB" if opp.opportunity_type in _snapshot_types else "Gamma")
+            )
+
+            # Edge > 25% is almost always a data error — flag it but keep it
+            suspicious = opp.edge > 0.25
+
+            # Bid/ask spread (only available when CLOB book data was fetched)
+            spread = round(ask - bid, 4) if bid is not None and ask is not None else None
+
+            news_cnt = opp.news_count or 0
+            reliability = self._compute_reliability_score(
+                effective_source, volume or 0, news_cnt, days_left
+            )
+
             items.append({
                 "id": opp.id,
                 "market_id": opp.market_id,
@@ -591,8 +666,16 @@ class Analyzer:
                 "notes": opp.notes,
                 "detected_at": opp.detected_at.isoformat(),
                 "acted_on": opp.acted_on,
+                # Price data provenance
+                "price_source": effective_source,
+                "bid": bid,
+                "ask": ask,
+                "spread": spread,
+                "volume": volume or 0,
+                "suspicious_edge": suspicious,
+                "reliability_score": reliability,
                 # Sentiment fields (null until enrich_with_sentiment runs)
-                "news_count": opp.news_count or 0,
+                "news_count": news_cnt,
                 "sentiment_label": opp.sentiment_label,
                 "sentiment_score": opp.sentiment_score,
                 "adjusted_confidence": opp.adjusted_confidence,

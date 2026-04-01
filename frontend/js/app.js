@@ -244,14 +244,42 @@ function sentimentBadge(o) {
   return `<span class="sentiment-badge ${cls}">${o.sentiment_label}</span>${newsBtn}`;
 }
 
+// --- Reliability score bar ---
+function reliabilityBar(o) {
+  if (o.reliability_score == null) return "";
+  const s = o.reliability_score;
+  const color = s >= 75 ? "var(--yes)" : s >= 50 ? "#f59e0b" : "var(--no)";
+  return `<div class="reliability-bar">
+    <span class="reliability-label">Fiabilidad ${s}%</span>
+    <div class="reliability-track"><div class="reliability-fill" style="width:${s}%;background:${color}"></div></div>
+  </div>`;
+}
+
+// --- Price source badge ---
+function sourceBadge(o) {
+  if (!o.price_source) return "";
+  const isClob = o.price_source === "CLOB";
+  const spreadTip = o.spread != null
+    ? ` | Spread ${(o.spread * 100).toFixed(2)}¢`
+    : "";
+  return `<span class="source-badge ${isClob ? "source-clob" : "source-gamma"}"
+    title="Fuente del precio: ${o.price_source}${spreadTip}">
+    ${isClob ? "✓ CLOB" : "⚠ Gamma"}
+  </span>`;
+}
+
 function renderOpportunitiesTable(opps) {
   const tbody = document.getElementById("opp-tbody");
   tbody.innerHTML = opps.map(o => {
     // Use adjusted_confidence when available
-    const confValue = o.adjusted_confidence != null ? o.adjusted_confidence : o.confidence;
     const confLabel = o.adjusted_confidence != null
       ? `${fmt.pct(o.adjusted_confidence)} <span class="conf-adj" title="Incluye sentimiento noticias">✦</span>`
       : fmt.pct(o.confidence);
+
+    // Edge cell — flag suspiciously high edges
+    const edgeLabel = o.suspicious_edge
+      ? `<span class="edge-warn" title="Edge inusualmente alto — verificar dato">⚠ Revisar</span>${fmt.edge(o.edge)}`
+      : fmt.edge(o.edge);
 
     return `
     <tr>
@@ -260,7 +288,11 @@ function renderOpportunitiesTable(opps) {
         ${o.days_until_expiry != null && o.days_until_expiry < 7
           ? `<span class="expiry-warn">⚠️ Vence en ${o.days_until_expiry}d</span>`
           : ""}
-        <div class="opp-meta-badges">${sentimentBadge(o)}</div>
+        <div class="opp-meta-badges">
+          ${sentimentBadge(o)}
+          ${sourceBadge(o)}
+        </div>
+        ${reliabilityBar(o)}
       </td>
       <td><span class="badge badge-${o.type}">${o.type}</span></td>
       <td><span class="price-pill ${o.side.toLowerCase()}">${o.side}</span></td>
@@ -268,7 +300,7 @@ function renderOpportunitiesTable(opps) {
       <td class="num">${fmt.prob(o.fair_price)}</td>
       <td class="num">
         <div class="edge-bar-wrap">
-          <span>${fmt.edge(o.edge)}</span>
+          <span>${edgeLabel}</span>
           <div class="edge-bar-bg"><div class="edge-bar-fill" style="width:${Math.min(o.edge*5*100,100)}%"></div></div>
         </div>
       </td>

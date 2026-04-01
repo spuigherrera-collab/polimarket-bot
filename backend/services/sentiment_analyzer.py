@@ -33,7 +33,12 @@ class SentimentAnalyzer:
     #  Per-article Claude call
     # ------------------------------------------------------------------ #
 
-    async def analyze_article(self, market_question: str, article_title: str) -> Dict:
+    async def analyze_article(
+        self,
+        market_question: str,
+        article_title: str,
+        end_date=None,
+    ) -> Dict:
         """
         Ask Claude whether this news headline supports a YES or NO resolution.
 
@@ -44,19 +49,28 @@ class SentimentAnalyzer:
             import anthropic
             client = anthropic.AsyncAnthropic()  # picks up ANTHROPIC_API_KEY from env
 
+            expiry_line = ""
+            if end_date is not None:
+                try:
+                    expiry_line = f"\nFecha de vencimiento del mercado: {end_date.strftime('%d %b %Y')}"
+                except Exception:
+                    pass
+
             prompt = (
-                f"Dado este mercado de predicción: {market_question}\n"
-                f"¿Esta noticia favorece que resuelva YES o NO?\n"
-                f"Noticia: {article_title}\n\n"
+                f"Eres un analista experto en mercados de predicción de política, economía y deportes.\n\n"
+                f"Mercado de predicción: {market_question}{expiry_line}\n\n"
+                f"Noticia a analizar: {article_title}\n\n"
+                f"Determina si esta noticia hace más probable que el mercado resuelva YES o NO. "
+                f"Considera el contexto actual, el tiempo hasta el vencimiento y la relevancia directa.\n\n"
                 f"Responde con exactamente este formato (sin texto adicional):\n"
                 f"sentimiento: YES/NO/NEUTRAL\n"
                 f"confianza: 0-100\n"
-                f"resumen: [una línea explicando por qué]"
+                f"resumen: [una frase explicando el impacto en el mercado]"
             )
 
             message = await client.messages.create(
-                model="claude-haiku-4-5-20251001",
-                max_tokens=120,
+                model="claude-sonnet-4-6",
+                max_tokens=150,
                 messages=[{"role": "user", "content": prompt}],
             )
 

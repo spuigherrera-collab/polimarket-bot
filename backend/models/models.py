@@ -32,6 +32,11 @@ class Market(Base):
     price_yes: Mapped[float] = mapped_column(Float, nullable=True)
     price_no: Mapped[float] = mapped_column(Float, nullable=True)
 
+    # Order book data (from CLOB — updated on each snapshot cycle)
+    bid: Mapped[float] = mapped_column(Float, nullable=True)        # best bid for YES token
+    ask: Mapped[float] = mapped_column(Float, nullable=True)        # best ask for YES token
+    price_source: Mapped[str] = mapped_column(String, nullable=True, default="Gamma")  # "CLOB" | "Gamma"
+
     # Raw Gamma payload for anything extra
     raw_data: Mapped[dict] = mapped_column(JSON, nullable=True)
 

@@ -25,6 +25,38 @@ logger = logging.getLogger(__name__)
 _NEWSAPI_BASE = "https://newsapi.org/v2"
 _GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 
+# Category-specific RSS feeds — fetched first when a matching category is detected.
+# Articles are then keyword-filtered for relevance before returning.
+_CATEGORY_FEEDS: Dict[str, List[str]] = {
+    "crypto": [
+        "https://cointelegraph.com/rss",
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
+    ],
+    "politi": [   # matches "Politics", "Political"
+        "http://feeds.bbci.co.uk/news/politics/rss.xml",
+        "https://feeds.reuters.com/reuters/politicsNews",
+    ],
+    "sport": [    # matches "Sports", "Sport"
+        "https://www.espn.com/espn/rss/news",
+        "http://feeds.bbci.co.uk/sport/rss.xml",
+    ],
+    "financ": [   # matches "Finance", "Financial", "Economics"
+        "https://feeds.reuters.com/reuters/businessNews",
+    ],
+    "econom": [
+        "https://feeds.reuters.com/reuters/businessNews",
+    ],
+    "science": [
+        "https://feeds.reuters.com/reuters/scienceNews",
+    ],
+    "world": [
+        "http://feeds.bbci.co.uk/news/world/rss.xml",
+    ],
+    "technolog": [
+        "https://feeds.reuters.com/reuters/technologyNews",
+    ],
+}
+
 _STOP = frozenset({
     "will", "the", "a", "an", "be", "is", "are", "was", "were", "have",
     "has", "had", "do", "does", "did", "can", "could", "would", "should",
@@ -63,10 +95,16 @@ class NewsClient:
         self,
         query: str,
         days_back: int = 7,
-        max_results: int = 5,
+        max_results: int = 10,
+        category: str = "",
     ) -> List[Dict]:
         """
         Search for news relevant to *query*.  Returns [] on complete failure.
+
+        Steps (in order, stops when enough articles found):
+          1. NewsAPI keyword search (if NEWSAPI_KEY configured)
+          2. Category-specific RSS feeds, keyword-filtered (if category given)
+          3. Google News RSS keyword search (always available)
 
         Each dict: {title, source, url, published_at}
         """
@@ -75,18 +113,27 @@ class NewsClient:
             logger.info("Noticias: sin palabras clave para '%s'", query[:60])
             return []
 
-        logger.info("Noticias — buscando: '%s'  (keywords: '%s')", query[:70], keywords)
+        logger.info(
+            "Noticias — buscando: '%s'  (keywords: '%s', categoría: '%s')",
+            query[:70], keywords, category or "general",
+        )
 
         # ── 1. NewsAPI (if key configured) ──────────────────────────────
         if settings.NEWSAPI_KEY:
             articles = await self._search_newsapi(keywords, days_back, max_results, query)
             if articles:
                 return articles
-            logger.info("NewsAPI: sin resultados — intentando Google News RSS")
+            logger.info("NewsAPI: sin resultados — intentando fuentes alternativas")
         else:
-            logger.info("NewsAPI: NEWSAPI_KEY no configurada — usando Google News RSS")
+            logger.info("NewsAPI: NEWSAPI_KEY no configurada — usando RSS")
 
-        # ── 2. Google News RSS (always available, no key) ───────────────
+        # ── 2. Category-specific RSS (keyword-filtered) ─────────────────
+        if category:
+            cat_articles = await self._search_category_rss(keywords, category, max_results)
+            if cat_articles:
+                return cat_articles
+
+        # ── 3. Google News RSS (always available, no key) ───────────────
         return await self._search_google_rss(keywords, max_results, query)
 
     # ------------------------------------------------------------------ #
@@ -139,6 +186,56 @@ class NewsClient:
         except Exception as exc:
             logger.warning("NewsAPI: fallo de conexión — %s", exc)
             return []
+
+    # ------------------------------------------------------------------ #
+    #  Category-specific RSS feeds
+    # ------------------------------------------------------------------ #
+
+    async def _search_category_rss(
+        self, keywords: str, category: str, max_results: int
+    ) -> List[Dict]:
+        """
+        Find matching RSS feeds for *category*, fetch them, and return articles
+        whose titles contain at least one keyword.
+        """
+        cat_lower = category.lower()
+        feed_urls: List[str] = []
+        for key, urls in _CATEGORY_FEEDS.items():
+            if key in cat_lower:
+                feed_urls.extend(urls)
+                break  # use first matching category only
+
+        if not feed_urls:
+            return []
+
+        kws = [k.strip().lower() for k in keywords.split() if k.strip()]
+        collected: List[Dict] = []
+
+        for url in feed_urls[:2]:   # max 2 feeds per category
+            try:
+                resp = await self._client.get(url, headers={"User-Agent": "PoliMarket-Bot/1.0"})
+                if resp.status_code != 200:
+                    logger.debug("Category RSS %s: error %d", url, resp.status_code)
+                    continue
+                raw = self._parse_rss(resp.text, max_results * 5)   # fetch more, filter below
+                for a in raw:
+                    title_l = a["title"].lower()
+                    if any(kw in title_l for kw in kws):
+                        collected.append(a)
+                    if len(collected) >= max_results:
+                        break
+            except Exception as exc:
+                logger.debug("Category RSS %s failed: %s", url, exc)
+
+            if len(collected) >= max_results:
+                break
+
+        if collected:
+            logger.info(
+                "Category RSS (%s): %d artículo(s) encontrado(s) para '%s'",
+                category, len(collected), keywords,
+            )
+        return collected[:max_results]
 
     # ------------------------------------------------------------------ #
     #  Google News RSS fallback

@@ -32,10 +32,15 @@ async def init_db():
 # Columns added after initial schema creation.
 # ALTER TABLE ... ADD COLUMN is idempotent: we catch errors if the column already exists.
 _PENDING_COLUMNS = [
+    # Sentiment enrichment (added post-launch)
     ("opportunities", "news_count",         "INTEGER"),
     ("opportunities", "sentiment_label",    "VARCHAR"),
     ("opportunities", "sentiment_score",    "FLOAT"),
     ("opportunities", "adjusted_confidence","FLOAT"),
+    # Real-time order book data on Market (added post-launch)
+    ("markets", "bid",          "REAL"),
+    ("markets", "ask",          "REAL"),
+    ("markets", "price_source", "VARCHAR DEFAULT 'Gamma'"),
 ]
 
 

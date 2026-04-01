@@ -8,7 +8,7 @@ import logging
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.clients.gamma_client import GammaClient
@@ -145,9 +145,17 @@ class DataCollector:
         if not token_ids:
             return 0
 
+        # Build token → market_id lookup for quick joins
+        token_to_market: Dict[str, str] = {
+            m.token_yes: m.id for m in markets if m.token_yes
+        }
+
         # Batch in chunks of 50 to stay well within rate limits
         snapshots = []
         now = datetime.utcnow()
+        clob_tokens: set = set()          # tokens that got a valid CLOB midpoint
+        all_books: Dict[str, Dict] = {}   # token_id → {bid, ask, spread}
+
         for i in range(0, len(token_ids), 50):
             chunk = token_ids[i : i + 50]
             try:
@@ -163,19 +171,56 @@ class DataCollector:
                     except (TypeError, ValueError):
                         price = 0.0
                     if price > 0:
+                        clob_tokens.add(token_id)
                         snapshots.append(PriceSnapshot(
                             token_id=token_id,
-                            market_id=next((m.id for m in markets if m.token_yes == token_id), ""),
+                            market_id=token_to_market.get(token_id, ""),
                             price=price,
                             timestamp=now,
                         ))
             except Exception as exc:
                 logger.warning("Midpoint batch %d failed: %s", i, exc)
 
+            # Fetch order books for the first 150 tokens (3 chunks) to get bid/ask
+            # Cap here to avoid rate-limit issues on large market sets
+            if i < 150:
+                try:
+                    books = await self.clob.get_best_prices(chunk)
+                    all_books.update(books)
+                except Exception as exc:
+                    logger.debug("Book batch %d failed: %s", i, exc)
+
         if snapshots:
             async with AsyncSessionLocal() as db:
                 db.add_all(snapshots)
                 await db.commit()
+
+        # Update Market.price_source / bid / ask for all markets with fresh CLOB data
+        if clob_tokens:
+            clob_market_ids = [
+                token_to_market[t] for t in clob_tokens if t in token_to_market
+            ]
+            async with AsyncSessionLocal() as db:
+                # Bulk mark as CLOB-priced
+                await db.execute(
+                    update(Market)
+                    .where(Market.id.in_(clob_market_ids))
+                    .values(price_source="CLOB")
+                )
+                # Update bid/ask for markets where we got book data
+                for token_id, book_data in all_books.items():
+                    market_id = token_to_market.get(token_id)
+                    if market_id:
+                        await db.execute(
+                            update(Market)
+                            .where(Market.id == market_id)
+                            .values(bid=book_data.get("bid"), ask=book_data.get("ask"))
+                        )
+                await db.commit()
+            logger.info(
+                "CLOB update: %d markets marked as CLOB-priced, %d with bid/ask",
+                len(clob_market_ids), len(all_books),
+            )
 
         logger.info("Collected %d price snapshots.", len(snapshots))
         return len(snapshots)

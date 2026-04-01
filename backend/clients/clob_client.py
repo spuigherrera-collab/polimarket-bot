@@ -79,6 +79,42 @@ class ClobClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def get_best_prices(self, token_ids: List[str]) -> Dict:
+        """
+        Fetch order books in bulk and extract best bid/ask per token.
+        Returns {token_id: {"bid": float, "ask": float, "spread": float}}
+        Returns empty dict on any failure (callers treat bid/ask as optional).
+        """
+        payload = [{"token_id": t} for t in token_ids]
+        try:
+            resp = await self._client.post("/books", json=payload)
+            resp.raise_for_status()
+            books = resp.json()
+        except Exception as exc:
+            logger.debug("CLOB /books failed: %s", exc)
+            return {}
+
+        result: Dict = {}
+        for book in (books if isinstance(books, list) else []):
+            token_id = book.get("asset_id") or book.get("token_id", "")
+            if not token_id:
+                continue
+            bids = book.get("bids") or []
+            asks = book.get("asks") or []
+            try:
+                best_bid = max((float(b["price"]) for b in bids if b.get("price")), default=None)
+                best_ask = min((float(a["price"]) for a in asks if a.get("price")), default=None)
+                if best_bid is not None and best_ask is not None:
+                    result[token_id] = {
+                        "bid": round(best_bid, 4),
+                        "ask": round(best_ask, 4),
+                        "spread": round(best_ask - best_bid, 4),
+                    }
+            except (TypeError, ValueError, KeyError):
+                continue
+        logger.debug("CLOB best prices: %d tokens resolved", len(result))
+        return result
+
     # ------------------------------------------------------------------ #
     #  Price history
     # ------------------------------------------------------------------ #

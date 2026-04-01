@@ -28,10 +28,13 @@ class Settings(BaseSettings):
     OPPORTUNITY_THRESHOLD: float = 0.05    # min edge to flag an opportunity (5%)
 
     # News & sentiment
-    NEWSAPI_KEY: str = ""                   # https://newsapi.org — free plan: 100 req/day
-    NEWS_CACHE_HOURS: int = 6              # don't re-fetch news for same market within this window
-    NEWS_MAX_PER_MARKET: int = 5           # articles to fetch per market (conserves quota)
-    SENTIMENT_MAX_MARKETS_PER_RUN: int = 10  # cap enrichment per analysis run
+    NEWSAPI_KEY: str = ""                    # https://newsapi.org — free plan: 100 req/day
+    NEWS_CACHE_HOURS: int = 6               # don't re-fetch news for same market within this window
+    NEWS_MAX_PER_MARKET: int = 10           # articles to fetch per market
+    SENTIMENT_MAX_MARKETS_PER_RUN: int = 15 # cap enrichment per analysis run
+
+    # Market quality filters
+    MIN_VOLUME_USD: float = 0.0             # minimum total volume to consider a market (0 = no filter)
 
     class Config:
         env_file = ".env"
